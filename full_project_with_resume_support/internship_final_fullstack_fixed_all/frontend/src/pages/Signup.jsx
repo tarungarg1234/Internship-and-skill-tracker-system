@@ -2,17 +2,64 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { setAuth } from '../api' // must exist in api.js
 
+// Helper function to validate email format
+function isValidEmail(email) {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(email);
+}
+
 export default function Signup(){
   const [formData, setFormData] = useState({ name: '', email: '', password: '', role: 'student' })
+  const [emailError, setEmailError] = useState('')
+  const [adminExists, setAdminExists] = useState(false)
   const nav = useNavigate()
+
+  React.useEffect(() => {
+    // Check if admin already exists
+    const checkAdmin = async () => {
+      try {
+        const base = (import.meta.env.VITE_API_URL || 'http://localhost:5000')
+        const res = await fetch(base + '/api/auth/users', {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        })
+        if (res.ok) {
+          const users = await res.json()
+          const hasAdmin = users.some(u => u.role === 'admin')
+          setAdminExists(hasAdmin)
+        }
+      } catch (err) {
+        console.log('Could not check admin status')
+      }
+    }
+    checkAdmin()
+  }, [])
 
   const handleChange = (e) => {
     const { name, value } = e.target
     setFormData(prev => ({ ...prev, [name]: value }))
+    
+    // Validate email format in real-time
+    if (name === 'email') {
+      if (value && !isValidEmail(value)) {
+        setEmailError('Invalid email format')
+      } else {
+        setEmailError('')
+      }
+    }
   }
 
   async function onSubmit(e){
     e.preventDefault()
+    
+    // Validate email before submission
+    if (!isValidEmail(formData.email)) {
+      setEmailError('Please enter a valid email address')
+      alert('Invalid email format')
+      return
+    }
+    
     try {
       const base = (import.meta.env.VITE_API_URL || 'http://localhost:5000')
       const res = await fetch(base + '/api/auth/register', {
@@ -23,7 +70,13 @@ export default function Signup(){
       console.log('Signup response status:', res.status)
       const data = await res.json()
       console.log('Signup response data:', data)
-      if (data.error) { alert(data.error); return; }
+      if (data.error) {
+        if (data.error.includes('email')) {
+          setEmailError(data.error)
+        }
+        alert(data.error)
+        return
+      }
       if (data.token && data.user) {
         setAuth(data.token, data.user)
         nav('/')
@@ -47,11 +100,16 @@ export default function Signup(){
             required value={formData.name} onChange={handleChange}
             placeholder="Full name"
             className="w-full p-3 rounded-md bg-slate-800 text-white" />
-          <input
-            name="email"
-            required type="email" value={formData.email} onChange={handleChange}
-            placeholder="email@example.com"
-            className="w-full p-3 rounded-md bg-slate-800 text-white" />
+          <div>
+            <input
+              name="email"
+              required type="email" value={formData.email} onChange={handleChange}
+              placeholder="email@example.com"
+              className={`w-full p-3 rounded-md bg-slate-800 text-white ${
+                emailError ? 'border-2 border-red-500' : ''
+              }`} />
+            {emailError && <p className="text-red-400 text-sm mt-1">{emailError}</p>}
+          </div>
           <input
             name="password"
             required type="password" value={formData.password} onChange={handleChange}
@@ -64,8 +122,11 @@ export default function Signup(){
             <option value="student">Student</option>
             <option value="faculty">Faculty</option>
             <option value="company">Company</option>
-            <option value="admin">Admin</option>
+            {!adminExists && <option value="admin">Admin</option>}
           </select>
+          {adminExists && formData.role === 'admin' && (
+            <p className="text-yellow-400 text-sm">Admin account already exists. You cannot sign up as admin.</p>
+          )}
 
           <div className="flex gap-3">
             <button type="submit" className="px-4 py-2 rounded-md bg-indigo-600 text-white">Sign up</button>

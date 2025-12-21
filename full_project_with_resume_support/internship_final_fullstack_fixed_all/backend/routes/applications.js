@@ -134,29 +134,27 @@ router.get('/', authenticateJWT, authorizeRoles('admin'), async (req, res) => {
 });
 
 /**
- * Company/Admin: accept or reject an application
+ * Company only: accept or reject an application
  * PUT /api/applications/:id/decision
- * body: { action: 'accept'|'reject' }
+ * body: { action: 'accept'|'reject', feedback: 'optional feedback' }
  * This route updates status (Accepted/Rejected) and keeps the record.
- * Optionally you can create an Internship here (comment included).
+ * Admin can only view applications, not make decisions.
  */
-router.put('/:id/decision', authenticateJWT, authorizeRoles('company','admin'), async (req, res) => {
+router.put('/:id/decision', authenticateJWT, authorizeRoles('company'), async (req, res) => {
   try {
-    const { action } = req.body; // 'accept' or 'reject'
+    const { action, feedback } = req.body; // 'accept' or 'reject', and optional feedback
     if (!['accept','reject'].includes(action)) return res.status(400).json({ error: 'invalid action' });
 
     const app = await Application.findById(req.params.id).populate('job student');
     if (!app) return res.status(404).json({ error: 'application not found' });
 
-    // ensure the company owns the job OR user is admin
-    if (req.user.role !== 'admin') {
-      // If job.createdBy not set, deny (safer). Adjust if your job model differs.
-      if (!app.job || !app.job.createdBy || String(app.job.createdBy) !== req.user.userId) {
-        return res.status(403).json({ error: 'forbidden' });
-      }
+    // Ensure the company owns the job
+    if (!app.job || !app.job.createdBy || String(app.job.createdBy) !== req.user.userId) {
+      return res.status(403).json({ error: 'You can only manage applications for your own job postings' });
     }
 
     app.status = action === 'accept' ? 'Accepted' : 'Rejected';
+    app.feedback = feedback || '';
     app.decisionAt = new Date();
     app.decidedBy = req.user.userId;
     await app.save();
@@ -178,11 +176,13 @@ router.put('/:id/decision', authenticateJWT, authorizeRoles('company','admin'), 
         const frontendBase = process.env.FRONTEND_URL || 'http://localhost:5173';
         const jobUrl = `${frontendBase.replace(/\/$/, '')}/jobs/${job ? job._id : ''}`;
 
+        const feedbackSection = feedback ? `\n\nFeedback from Company:\n${feedback}\n` : '';
+
         const mail = {
           from: process.env.NOTIFY_FROM || process.env.SMTP_USER,
           to: student.email,
           subject: `Your application for ${job && job.title ? job.title : 'the job'} has been ${decisionText}`,
-          text: `Hello ${student.name || ''},\n\nYour application for the position "${job && job.title ? job.title : ''}" has been ${decisionText}.\n\nCompany: ${job && job.companyName ? job.companyName : ''}\nDecision: ${decisionText}\n\nYou can view the job here: ${jobUrl}\n\nIf you have questions, please contact the company or administrator.`
+          text: `Hello ${student.name || ''},\n\nYour application for the position "${job && job.title ? job.title : ''}" has been ${decisionText}.\n\nCompany: ${job && job.companyName ? job.companyName : ''}\nDecision: ${decisionText}${feedbackSection}\nYou can view the job here: ${jobUrl}\n\nIf you have questions, please contact the company or administrator.`
         };
 
         global.transporter.sendMail(mail)

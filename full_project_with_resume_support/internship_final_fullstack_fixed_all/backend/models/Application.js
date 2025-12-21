@@ -17,6 +17,7 @@ const ApplicationSchema = new mongoose.Schema({
     enum: ['Applied','Viewed','Accepted','Rejected','Withdrawn'], 
     default: 'Applied' 
   },
+  feedback: { type: String, default: '' },
   createdAt: { type: Date, default: Date.now },
   decisionAt: { type: Date, default: null },
   decidedBy: { type: String, default: null }

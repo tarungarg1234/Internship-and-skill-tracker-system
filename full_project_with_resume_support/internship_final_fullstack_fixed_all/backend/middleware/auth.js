@@ -1,12 +1,7 @@
 // middleware/auth.js
 const jwt = require('jsonwebtoken');
 
-/**
- * authenticateJWT:
- * - verifies JWT
- * - normalizes payload into req.user = { id, userId, role }
- * - keeps backwards compatibility with different token payload shapes
- */
+
 function authenticateJWT(req, res, next) {
   const authHeader = req.headers.authorization || req.headers.Authorization;
   if (!authHeader || !authHeader.toString().startsWith('Bearer ')) {

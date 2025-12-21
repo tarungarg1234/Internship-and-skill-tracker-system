@@ -5,7 +5,11 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true },
   role: { type: String, enum: ['student','company','faculty','admin'], default: 'student' },
-  password: { type: String, required: true }
+  password: { type: String, required: true },
+  resetPasswordOTP: { type: String },
+  resetPasswordExpires: { type: Date },
+  loginOTP: { type: String },
+  loginOTPExpires: { type: Date }
 }, { timestamps: true });
 
 userSchema.pre('save', async function(next) {

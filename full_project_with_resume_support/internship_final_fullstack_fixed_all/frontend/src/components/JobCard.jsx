@@ -1,18 +1,29 @@
 // frontend/src/components/JobCard.jsx
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import ApplyModal from '../components/ApplyModal';
 import { currentUser } from '../api';
 import { deleteJob } from '../api';
 
 export default function JobCard({ job }) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [applying, setApplying] = useState(false);
 
   if (!job) return null;
 
+  const handleCardClick = (e) => {
+    // Don't navigate if clicking on a button
+    if (e.target.closest('button')) return;
+    navigate(`/jobs/${job._id}`);
+  };
+
   return (
     <>
-      <div className="job-card rounded-lg bg-slate-800 p-6 shadow-md">
+      <div 
+        onClick={handleCardClick}
+        className="job-card rounded-lg bg-slate-800 p-6 shadow-md cursor-pointer hover:bg-slate-700 transition-colors"
+      >
         <h3 className="text-xl font-semibold text-white">{job.companyName || job.company || job.title || 'Company'}</h3>
         <p className="mt-2 text-sm text-slate-300">{job.title || job.role || ''}</p>
         <div className="mt-3 flex flex-wrap gap-2 text-sm text-slate-300">

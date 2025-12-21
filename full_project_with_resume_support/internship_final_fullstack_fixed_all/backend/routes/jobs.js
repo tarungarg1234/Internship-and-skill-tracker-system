@@ -30,8 +30,8 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /api/jobs - create job (company or admin only)
-router.post('/', authenticateJWT, authorizeRoles('company', 'admin'), async (req, res) => {
+// POST /api/jobs - create job (company only)
+router.post('/', authenticateJWT, authorizeRoles('company'), async (req, res) => {
   try {
     const { title, companyName, description, location, stipend, deadline } = req.body;
     if (!title || !companyName) return res.status(400).json({ error: 'title & companyName required' });

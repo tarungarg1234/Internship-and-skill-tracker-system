@@ -37,20 +37,14 @@ export default function JobDetail(){
       </div>
 
       <aside className="p-6 rounded-xl bg-white/4">
-        <div className="mb-4">
-          <div className="text-slate-300 text-sm">Apply</div>
-          <div className="text-white font-semibold">One-click apply (demo)</div>
-        </div>
-
         <div className="space-y-3">
           {/* Only show apply UI to students */}
           {user && user.role === 'student' ? (
             <>
               <button onClick={()=>setShow(true)} className="w-full bg-gradient-to-r from-indigo-500 to-sky-400 px-4 py-3 rounded-md text-white font-semibold shadow">Apply Now</button>
-              <div className="text-slate-400 text-sm">You must login as <strong>student</strong> to submit application.</div>
             </>
           ) : (
-            <div className="text-slate-400 text-sm">Only students can apply for jobs.</div>
+            <></>
           )}
         </div>
       </aside>

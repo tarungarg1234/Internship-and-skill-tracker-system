@@ -93,7 +93,7 @@ export default function Header(){
 
             {user ? (
               <>
-                {(user.role === "company" || user.role === "admin") && (
+                {user.role === "company" && (
                   <Link 
                     to="/jobs/new" 
                     className="px-3 py-1 rounded-md bg-green-500 text-white"

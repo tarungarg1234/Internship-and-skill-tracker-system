@@ -1,8 +1,8 @@
-// backend/routes/auth.js
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const User = require('../models/User');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
@@ -29,12 +29,31 @@ router.get('/users', authenticateJWT, authorizeRoles('admin'), async (req, res) 
   }
 });
 
+// Helper function to validate email format
+function isValidEmail(email) {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(email);
+}
+
 // register (signup)
 router.post('/register', async (req, res) => {
   try {
     const { name, email, role, password } = req.body;
     if (!name || !email || !password) {
       return res.status(400).json({ error: 'name, email and password required' });
+    }
+
+    // Validate email format
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'invalid email format' });
+    }
+
+    // Check if trying to register as admin
+    if (role === 'admin') {
+      const existingAdmin = await User.findOne({ role: 'admin' });
+      if (existingAdmin) {
+        return res.status(403).json({ error: 'You are not authorized to sign up as admin. Admin account already exists.' });
+      }
     }
 
     const existing = await User.findOne({ email: email.toLowerCase() });
@@ -84,7 +103,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-// login
+// login - send OTP
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -96,41 +115,78 @@ router.post('/login', async (req, res) => {
     const isMatch = await user.comparePassword(password);
     if (!isMatch) return res.status(401).json({ error: 'invalid credentials' });
 
-    const payload = { userId: user._id.toString(), role: user.role, name: user.name, email: user.email };
-    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+    // Generate 6-digit OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    
+    user.loginOTP = otp;
+    user.loginOTPExpires = Date.now() + 600000; // 10 minutes
+    await user.save();
 
-    res.json({ token, user: payload });
-    // mark lastLogin timestamp (best-effort, don't block response)
-    (async () => {
-      try {
-        user.lastLogin = new Date();
-        await user.save();
-      } catch (e) {
-        console.warn('failed to update lastLogin', e);
-      }
-    })();
-
-    // send login notification email (non-blocking)
+    // Send OTP email (non-blocking)
     (async () => {
       try {
         if (!global.transporter) {
-          console.warn('transporter not configured — skipping login email');
+          console.warn('transporter not configured — skipping login OTP email');
           return;
         }
         const info = await global.transporter.sendMail({
-          from: process.env.LOGIN_FROM || process.env.SMTP_USER,
+          from: process.env.SMTP_USER || (global.transporter && global.transporter._ethereal ? global.transporter._ethereal.user : undefined),
           to: user.email,
-          subject: 'New Login to Your Account',
-          text: `Hello ${user.name || ''},\n\nWe noticed a login to your account. If this wasn't you, please reset your password.`
+          subject: 'Login OTP Verification',
+          html: `
+            <h2>Login Verification</h2>
+            <p>Hello ${user.name},</p>
+            <p>Your OTP for login verification is:</p>
+            <h1 style="color: #4F46E5; font-size: 32px; letter-spacing: 8px;">${otp}</h1>
+            <p>This OTP will expire in 10 minutes.</p>
+            <p>If you didn't attempt to login, please secure your account immediately.</p>
+          `
         });
-        console.log('Login email sent (non-fatal):', info && info.messageId ? info.messageId : info);
+        console.log('Login OTP email sent:', info && info.messageId ? info.messageId : info);
+        if (typeof require('nodemailer').getTestMessageUrl === 'function') {
+          console.log('Preview URL:', require('nodemailer').getTestMessageUrl(info));
+        }
       } catch (mailErr) {
-        console.error('Login email error (non-fatal):', mailErr);
+        console.error('Login OTP email error (non-fatal):', mailErr);
       }
     })();
-    return;
+
+    return res.json({ message: 'OTP sent to your email', requiresOTP: true, email: user.email });
   } catch (err) {
     console.error('login error', err);
+    if (!res.headersSent) return res.status(500).json({ error: 'server error' });
+  }
+});
+
+// Verify login OTP
+router.post('/verify-login-otp', async (req, res) => {
+  try {
+    const { email, otp } = req.body;
+    if (!email || !otp) return res.status(400).json({ error: 'email and otp required' });
+
+    const user = await User.findOne({
+      email: email.toLowerCase(),
+      loginOTP: otp,
+      loginOTPExpires: { $gt: Date.now() }
+    });
+
+    if (!user) {
+      return res.status(400).json({ error: 'invalid or expired OTP' });
+    }
+
+    // Clear OTP
+    user.loginOTP = undefined;
+    user.loginOTPExpires = undefined;
+    user.lastLogin = new Date();
+    await user.save();
+
+    // Generate token
+    const payload = { userId: user._id.toString(), role: user.role, name: user.name, email: user.email };
+    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+
+    return res.json({ token, user: payload });
+  } catch (err) {
+    console.error('verify login OTP error', err);
     if (!res.headersSent) return res.status(500).json({ error: 'server error' });
   }
 });
@@ -178,3 +234,110 @@ router.delete('/users/:id', authenticateJWT, authorizeRoles('admin'), async (req
     return res.status(500).json({ error: 'server error' });
   }
 });
+
+// Forgot password - send OTP to email
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: 'email required' });
+
+    const user = await User.findOne({ email: email.toLowerCase() });
+    if (!user) {
+      // Don't reveal if email exists or not for security
+      return res.json({ message: 'If that email exists, an OTP has been sent' });
+    }
+
+    // Generate 6-digit OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    user.resetPasswordOTP = otp;
+    user.resetPasswordExpires = Date.now() + 600000; // 10 minutes
+    await user.save();
+
+    // Send email with OTP
+    (async () => {
+      try {
+        if (!global.transporter) {
+          console.warn('transporter not configured — skipping OTP email');
+          return;
+        }
+        const info = await global.transporter.sendMail({
+          from: process.env.SMTP_USER || (global.transporter && global.transporter._ethereal ? global.transporter._ethereal.user : undefined),
+          to: user.email,
+          subject: 'Password Reset OTP',
+          html: `
+            <h2>Password Reset Request</h2>
+            <p>Hello ${user.name},</p>
+            <p>Your OTP for password reset is:</p>
+            <h1 style="color: #4F46E5; font-size: 32px; letter-spacing: 8px;">${otp}</h1>
+            <p>This OTP will expire in 10 minutes.</p>
+            <p>If you didn't request this, please ignore this email.</p>
+          `
+        });
+        console.log('OTP email sent:', info && info.messageId ? info.messageId : info);
+        if (typeof require('nodemailer').getTestMessageUrl === 'function') {
+          console.log('Preview URL:', require('nodemailer').getTestMessageUrl(info));
+        }
+      } catch (mailErr) {
+        console.error('OTP email error (non-fatal):', mailErr);
+      }
+    })();
+
+    return res.json({ message: 'If that email exists, an OTP has been sent' });
+  } catch (err) {
+    console.error('forgot password error', err);
+    return res.status(500).json({ error: 'server error' });
+  }
+});
+
+// Verify OTP and reset password
+router.post('/verify-otp-reset', async (req, res) => {
+  try {
+    const { email, otp, password } = req.body;
+    if (!email || !otp || !password) {
+      return res.status(400).json({ error: 'email, otp and password required' });
+    }
+
+    const user = await User.findOne({
+      email: email.toLowerCase(),
+      resetPasswordOTP: otp,
+      resetPasswordExpires: { $gt: Date.now() }
+    });
+
+    if (!user) {
+      return res.status(400).json({ error: 'invalid or expired OTP' });
+    }
+
+    // Update password (will be hashed by pre-save hook)
+    user.password = password;
+    user.resetPasswordOTP = undefined;
+    user.resetPasswordExpires = undefined;
+    await user.save();
+
+    // Send confirmation email
+    (async () => {
+      try {
+        if (!global.transporter) {
+          console.warn('transporter not configured — skipping confirmation email');
+          return;
+        }
+        const info = await global.transporter.sendMail({
+          from: process.env.SMTP_USER || (global.transporter && global.transporter._ethereal ? global.transporter._ethereal.user : undefined),
+          to: user.email,
+          subject: 'Password Reset Successful',
+          text: `Hello ${user.name},\n\nYour password has been successfully reset. If you didn't make this change, please contact support immediately.`
+        });
+        console.log('Password reset confirmation email sent:', info && info.messageId ? info.messageId : info);
+      } catch (mailErr) {
+        console.error('Confirmation email error (non-fatal):', mailErr);
+      }
+    })();
+
+    return res.json({ message: 'password reset successful' });
+  } catch (err) {
+    console.error('verify OTP reset error', err);
+    return res.status(500).json({ error: 'server error' });
+  }
+});
+
+module.exports = router;

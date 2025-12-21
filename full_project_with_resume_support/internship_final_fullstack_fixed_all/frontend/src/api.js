@@ -81,11 +81,11 @@ export async function fetchAllApplications(){ // admin only
   const res = await fetch(API_BASE + '/applications', { headers: authHeaders() });
   return res.json();
 }
-export async function decideApplication(applicationId, action){
+export async function decideApplication(applicationId, action, feedback = ''){
   const res = await fetch(API_BASE + `/applications/${applicationId}/decision`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ action })
+    body: JSON.stringify({ action, feedback })
   });
   return res.json();
 }
